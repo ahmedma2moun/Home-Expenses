@@ -28,7 +28,20 @@ def api(method, path, allow_404=False, **kw):
     token = jwt.encode(
         {"iss": E["ASC_ISSUER_ID"], "exp": int(time.time()) + 600, "aud": "appstoreconnect-v1"},
         open(E["ASC_KEY_PATH"]).read(), algorithm="ES256", headers={"kid": E["ASC_KEY_ID"]})
-    r = requests.request(method, API + path, headers={"Authorization": f"Bearer {token}"}, timeout=60, **kw)
+    # Apple's API occasionally stalls or 5xx's. Retry only GETs: a retried POST could create a
+    # duplicate certificate or profile if the first attempt actually reached the server.
+    attempts = 4 if method == "GET" else 1
+    for attempt in range(1, attempts + 1):
+        try:
+            r = requests.request(method, API + path, headers={"Authorization": f"Bearer {token}"},
+                                 timeout=60, **kw)
+            if r.status_code < 500 or attempt == attempts:
+                break
+        except (requests.exceptions.Timeout, requests.exceptions.ConnectionError):
+            if attempt == attempts:
+                raise
+        print(f"ASC API {method} {path} failed (attempt {attempt}/{attempts}); retrying", flush=True)
+        time.sleep(5 * attempt)
     if allow_404 and r.status_code == 404:
         return None
     if not r.ok:
