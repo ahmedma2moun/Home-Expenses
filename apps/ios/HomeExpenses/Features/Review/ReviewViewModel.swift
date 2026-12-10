@@ -33,7 +33,15 @@ final class ReviewViewModel: ObservableObject {
     @Published private(set) var periodCount = 5
     @Published private(set) var loadedPeriodMonth: Date?
     @Published private(set) var periodsError: String?
+    /// False when the selected month has no periods yet — expenses can't be added to it.
+    @Published private(set) var periodsCreated = true
+    private var hasChosenPeriod = false
     var periodsLoaded: Bool { loadedPeriodMonth == periodMonth }
+
+    func selectPeriod(_ week: Int) {
+        hasChosenPeriod = true
+        periodWeek = week
+    }
 
     func loadPeriods() async {
         let month = periodMonth
@@ -45,7 +53,12 @@ final class ReviewViewModel: ObservableObject {
             )
             guard month == periodMonth, !Task.isCancelled else { return }
             periodCount = summary.periodCount ?? summary.weeks.count
-            periodWeek = min(periodWeek, periodCount)
+            periodsCreated = summary.periodsCreated ?? true
+            if hasChosenPeriod {
+                periodWeek = min(periodWeek, periodCount)
+            } else {
+                periodWeek = PeriodCalendar.defaultPeriod(inMonth: month, periodCount: periodCount)
+            }
             loadedPeriodMonth = month
         } catch {
             guard !error.isTaskCancellation, month == periodMonth else { return }
@@ -266,6 +279,10 @@ final class ReviewViewModel: ObservableObject {
     func confirm() async {
         guard periodsLoaded else {
             errorMessage = "Wait for periods to load before saving."
+            return
+        }
+        guard periodsCreated else {
+            errorMessage = "Create periods for this month in Budgets before adding expenses."
             return
         }
         guard !items.isEmpty else {

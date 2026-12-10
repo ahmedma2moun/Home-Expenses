@@ -376,6 +376,7 @@ Response `200`:
     "protein": { "totalAmount": "310.00", "itemCount": 9, "orderCount": 5 },
     "budget": {
       "periodCount": 5,
+      "periodsCreated": true,
       "weeks": [
         { "week": 1, "budgetAmount": "600.00", "spentAmount": "520.00", "remaining": "80.00" },
         { "week": 2, "budgetAmount": null, "spentAmount": "0.00", "remaining": null },
@@ -402,6 +403,11 @@ item counts toward the month total and its category's total exactly like any oth
 the one exception: it **excludes** protein items, so `sum(weeks[].totalAmount) + protein.totalAmount
 ≈ totalAmount` (protein spend isn't dropped, it's just never split across weeks — see BR-2's protein
 ask). `protein` is a separate lens on spend already counted above, not a subtraction from it.
+
+`budget.periodsCreated` is `false` until periods are created for the month (a `PUT /budgets/:month` that
+sets `periodCount` or `weeks` creates them); while it is `false`, `periodCount` shows the legacy default of 5, and
+`POST /receipts/:id/confirm` — or a `PATCH /orders/:id` that moves an order into the month — is rejected with
+`VALIDATION_ERROR` ("Create periods for this month before adding expenses to it.").
 
 `weeks` has `budget.periodCount` entries (default 5), zero-filled for each configured period with no (non-protein)
 spending — the month total split by `Order.periodWeek`, total-only (no per-category breakdown per

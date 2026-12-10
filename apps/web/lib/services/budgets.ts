@@ -2,8 +2,8 @@ import { prisma, Prisma } from "@/lib/db/prisma";
 import type { BudgetUpdateRequest } from "@/lib/api/schemas/budgets";
 
 import {
-  getPeriodCount,
-  lockMonthPeriods,
+  getMonthPeriodState,
+  lockMonthPeriodState,
   assertPeriodInMonth,
   resizeMonthPeriods,
 } from "@/lib/services/monthPeriods";
@@ -45,6 +45,8 @@ export interface MonthBudgetDto {
 
 export interface BudgetSummary {
   periodCount: number;
+  /** False until periods are created for the month; expenses can't be added before then. */
+  periodsCreated: boolean;
   weeks: WeekBudgetDto[];
   protein: ProteinBudgetDto;
   month: MonthBudgetDto;
@@ -121,7 +123,10 @@ export async function getBudgetSummary(
   periodMonth: Date,
   proteinSpentAmount?: Prisma.Decimal,
 ): Promise<BudgetSummary> {
-  const periodCount = await getPeriodCount({ userId, periodMonth });
+  const { periodCount, created: periodsCreated } = await getMonthPeriodState({
+    userId,
+    periodMonth,
+  });
   const [weekBudgetRows, proteinBudgetRow, proteinSpentRow, weeklyActualSpend] = await Promise.all([
     prisma.weeklyBudget.findMany({ where: { userId, periodMonth } }),
     prisma.proteinBudget.findUnique({ where: { userId_periodMonth: { userId, periodMonth } } }),
@@ -169,7 +174,7 @@ export async function getBudgetSummary(
     remaining: remainingOf(monthBudgetAmount, monthSpentAmount),
   };
 
-  return { periodCount, weeks, protein, month };
+  return { periodCount, periodsCreated, weeks, protein, month };
 }
 
 /**
@@ -214,10 +219,12 @@ export async function upsertBudgets(
 ): Promise<void> {
   await prisma.$transaction(async (tx) => {
     const scope = { userId, periodMonth };
-    const currentCount = await lockMonthPeriods(tx, scope);
+    const { periodCount: currentCount, created } = await lockMonthPeriodState(tx, scope);
     const periodCount = input.periodCount ?? currentCount;
     for (const week of input.weeks ?? []) assertPeriodInMonth(week.week, periodCount);
-    if (input.periodCount !== undefined && periodCount !== currentCount) {
+    // Saving period counts or period budgets for a month is what creates its periods.
+    const createsPeriods = !created && (input.periodCount !== undefined || input.weeks !== undefined);
+    if (createsPeriods || (input.periodCount !== undefined && periodCount !== currentCount)) {
       await resizeMonthPeriods(tx, scope, periodCount);
     }
     for (const week of input.weeks ?? []) {

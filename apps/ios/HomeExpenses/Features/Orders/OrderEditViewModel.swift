@@ -10,7 +10,12 @@ final class OrderEditViewModel: ObservableObject {
     @Published private(set) var periodCount = 5
     @Published private(set) var loadedPeriodMonth: Date?
     @Published private(set) var periodsError: String?
+    @Published private(set) var periodsCreated = true
+    /// The month the order was loaded in. Editing in place is always allowed; moving the order to
+    /// another month needs that month's periods to exist.
+    private var originalPeriodMonth: Date?
     var periodsLoaded: Bool { loadedPeriodMonth == periodMonth }
+    var canAssignPeriod: Bool { periodsCreated || periodMonth == originalPeriodMonth }
 
     func loadPeriods() async {
         let month = periodMonth
@@ -22,6 +27,7 @@ final class OrderEditViewModel: ObservableObject {
             )
             guard month == periodMonth, !Task.isCancelled else { return }
             periodCount = summary.periodCount ?? summary.weeks.count
+            periodsCreated = summary.periodsCreated ?? true
             periodWeek = min(periodWeek, periodCount)
             loadedPeriodMonth = month
         } catch {
@@ -124,6 +130,10 @@ final class OrderEditViewModel: ObservableObject {
             errorMessage = "Wait for periods to load before saving."
             return
         }
+        guard canAssignPeriod else {
+            errorMessage = "Create periods for this month in Budgets before moving an expense to it."
+            return
+        }
         guard !items.isEmpty else {
             errorMessage = "An order needs at least one item. Delete the order instead."
             return
@@ -156,6 +166,7 @@ final class OrderEditViewModel: ObservableObject {
     private func apply(_ order: OrderDetailDTO, periodMonth month: Date) {
         merchant = order.merchant
         periodMonth = month
+        originalPeriodMonth = month
         periodWeek = order.periodWeek
         currency = order.currency
         tax = order.tax.value

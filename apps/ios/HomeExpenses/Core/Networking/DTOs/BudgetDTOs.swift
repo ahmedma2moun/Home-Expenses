@@ -43,6 +43,9 @@ struct MonthBudgetDTO: Decodable, Sendable {
 struct BudgetSummaryDTO: Decodable, Sendable {
     /// Configured periods; legacy JSON keys preserve compatibility.
     var periodCount: Int?
+    /// False until the user creates periods for the month. Absent from older servers, which
+    /// always treated a month as having periods.
+    var periodsCreated: Bool?
     let weeks: [WeekBudgetDTO]
     let protein: ProteinBudgetDTO
     let month: MonthBudgetDTO

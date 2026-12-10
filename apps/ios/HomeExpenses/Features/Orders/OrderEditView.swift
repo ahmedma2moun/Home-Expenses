@@ -130,6 +130,10 @@ struct OrderEditView: View {
             Button("\(error) Retry") { Task { await viewModel.loadPeriods() } }
         } else if !viewModel.periodsLoaded {
             ProgressView("Loading periods…")
+        } else if !viewModel.canAssignPeriod {
+            Text("No periods for this month yet. Create them in Budgets first.")
+                .font(.footnote)
+                .foregroundStyle(.orange)
         }
     }
 
@@ -193,7 +197,7 @@ struct OrderEditView: View {
                 }
             }
             .buttonStyle(.borderedProminent)
-            .disabled(!viewModel.periodsLoaded || viewModel.isSaving)
+            .disabled(!viewModel.periodsLoaded || !viewModel.canAssignPeriod || viewModel.isSaving)
         }
         .padding()
         .background(.bar)

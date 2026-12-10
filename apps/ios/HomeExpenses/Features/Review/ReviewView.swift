@@ -202,13 +202,17 @@ struct ReviewView: View {
             Button("\(error) Retry") { Task { await viewModel.loadPeriods() } }
         } else if !viewModel.periodsLoaded {
             ProgressView("Loading periods…")
+        } else if !viewModel.periodsCreated {
+            Text("No periods for this month yet. Create them in Budgets first.")
+                .font(.footnote)
+                .foregroundStyle(.orange)
         }
     }
 
     private var weekMenu: some View {
         Menu {
             ForEach(1...viewModel.periodCount, id: \.self) { week in
-                Button("Period \(week)") { viewModel.periodWeek = week }
+                Button("Period \(week)") { viewModel.selectPeriod(week) }
             }
         } label: {
             Label("Period \(viewModel.periodWeek)", systemImage: "calendar")
@@ -354,7 +358,7 @@ struct ReviewView: View {
                 }
             }
             .buttonStyle(.borderedProminent)
-            .disabled(!viewModel.periodsLoaded || viewModel.isSaving)
+            .disabled(!viewModel.periodsLoaded || !viewModel.periodsCreated || viewModel.isSaving)
         }
         .padding()
         .background(.bar)

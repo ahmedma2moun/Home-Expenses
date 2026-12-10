@@ -1,5 +1,6 @@
 import {
   lockMonthPeriods,
+  lockCreatedMonthPeriods,
   assertPeriodInMonth,
   lockPeriodWrites,
 } from "@/lib/services/monthPeriods";
@@ -51,7 +52,10 @@ export async function updateOrder(
     }
 
     const nextPeriodMonth = input.periodMonth ? parseMonthLabel(input.periodMonth) : null;
-    const periodCount = await lockMonthPeriods(tx, {
+    // Moving an order into another month is adding an expense to it, so that month needs periods.
+    // Editing in place stays allowed for legacy months that never had periods created.
+    const isMove = nextPeriodMonth !== null && !sameMonth(nextPeriodMonth, existing.periodMonth);
+    const periodCount = await (isMove ? lockCreatedMonthPeriods : lockMonthPeriods)(tx, {
       userId,
       periodMonth: nextPeriodMonth ?? existing.periodMonth,
     });
@@ -135,6 +139,10 @@ export async function deleteOrder(userId: string, orderId: string): Promise<{ id
   }, WRITE_TRANSACTION_OPTIONS);
 
   return { id: orderId };
+}
+
+function sameMonth(a: Date, b: Date): boolean {
+  return a.getTime() === b.getTime();
 }
 
 function monthsToRecompute(current: Date, next: Date | null): Date[] {

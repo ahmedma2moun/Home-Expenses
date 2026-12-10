@@ -7,11 +7,24 @@ interface MonthScope {
   periodMonth: Date;
 }
 
-export async function getPeriodCount(scope: MonthScope): Promise<number> {
+/** Legacy months (no settings row) keep showing the original five periods. */
+const LEGACY_PERIOD_COUNT = 5;
+
+export interface MonthPeriodState {
+  periodCount: number;
+  /** True once the user has created periods for the month (a settings row exists). */
+  created: boolean;
+}
+
+export async function getMonthPeriodState(scope: MonthScope): Promise<MonthPeriodState> {
   const settings = await prisma.monthPeriodSettings.findUnique({
     where: { userId_periodMonth: scope },
   });
-  return settings?.periodCount ?? 5;
+  return { periodCount: settings?.periodCount ?? LEGACY_PERIOD_COUNT, created: Boolean(settings) };
+}
+
+export async function getPeriodCount(scope: MonthScope): Promise<number> {
+  return (await getMonthPeriodState(scope)).periodCount;
 }
 
 // Serialize all period-affecting writes for a user before reading order state. A user lock
@@ -20,12 +33,32 @@ export async function lockPeriodWrites(tx: Prisma.TransactionClient, userId: str
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${"periods:" + userId}, 0))`;
 }
 
-export async function lockMonthPeriods(tx: Prisma.TransactionClient, scope: MonthScope) {
+export async function lockMonthPeriodState(
+  tx: Prisma.TransactionClient,
+  scope: MonthScope,
+): Promise<MonthPeriodState> {
   await lockPeriodWrites(tx, scope.userId);
   const settings = await tx.monthPeriodSettings.findUnique({
     where: { userId_periodMonth: scope },
   });
-  return settings?.periodCount ?? 5;
+  return { periodCount: settings?.periodCount ?? LEGACY_PERIOD_COUNT, created: Boolean(settings) };
+}
+
+export async function lockMonthPeriods(tx: Prisma.TransactionClient, scope: MonthScope) {
+  return (await lockMonthPeriodState(tx, scope)).periodCount;
+}
+
+/** Same as `lockMonthPeriods`, but refuses a month the user hasn't created periods for. */
+export async function lockCreatedMonthPeriods(tx: Prisma.TransactionClient, scope: MonthScope) {
+  const state = await lockMonthPeriodState(tx, scope);
+  if (!state.created) {
+    throw new AppError(
+      "VALIDATION_ERROR",
+      "Create periods for this month before adding expenses to it.",
+      400,
+    );
+  }
+  return state.periodCount;
 }
 
 export function assertPeriodInMonth(period: number, periodCount: number) {
