@@ -2,7 +2,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/db/prisma";
 import {
   assertPeriodInMonth,
+  getMonthPeriodState,
   getPeriodCount,
+  lockCreatedMonthPeriods,
   lockMonthPeriods,
   resizeMonthPeriods,
 } from "./monthPeriods";
@@ -45,6 +47,22 @@ describe("monthly periods", () => {
     mocks.findUnique.mockResolvedValue(null);
     expect(await getPeriodCount(scope)).toBe(5);
     expect(mocks.findUnique).toHaveBeenCalledWith({ where: { userId_periodMonth: scope } });
+  });
+
+  it("reports whether periods were created for the month", async () => {
+    mocks.findUnique.mockResolvedValueOnce(null);
+    expect(await getMonthPeriodState(scope)).toEqual({ periodCount: 5, created: false });
+    mocks.findUnique.mockResolvedValueOnce({ periodCount: 3 });
+    expect(await getMonthPeriodState(scope)).toEqual({ periodCount: 3, created: true });
+  });
+
+  it("refuses to lock a month whose periods were never created", async () => {
+    mocks.findUnique.mockResolvedValue(null);
+    await expect(prisma.$transaction((tx) => lockCreatedMonthPeriods(tx, scope))).rejects.toThrow(
+      "Create periods for this month",
+    );
+    mocks.findUnique.mockResolvedValue({ periodCount: 4 });
+    expect(await prisma.$transaction((tx) => lockCreatedMonthPeriods(tx, scope))).toBe(4);
   });
 
   it("uses the saved count and locks all writes for that user before reading it", async () => {

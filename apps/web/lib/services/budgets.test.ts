@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Prisma } from "@/lib/db/prisma";
 
 /** Same rationale as `analytics.test.ts`'s FakeDecimal — `budgets.ts` chains `.add`/`.sub`/`.toFixed`
@@ -26,6 +26,7 @@ class FakeDecimal {
   }
 }
 
+const settingsUpsert = vi.fn<(...args: unknown[]) => Promise<unknown>>();
 const settingsFindUnique = vi.fn<(...args: unknown[]) => Promise<unknown>>();
 const weeklyBudgetFindMany = vi.fn<(...args: unknown[]) => Promise<unknown>>();
 const weeklyBudgetUpsert = vi.fn<(...args: unknown[]) => Promise<unknown>>();
@@ -41,7 +42,11 @@ const transaction = vi.fn<(...args: unknown[]) => void>();
 
 vi.mock("@/lib/db/prisma", () => {
   const client = {
-    monthPeriodSettings: { findUnique: (...args: unknown[]) => settingsFindUnique(...args) },
+    monthPeriodSettings: {
+      findUnique: (...args: unknown[]) => settingsFindUnique(...args),
+      upsert: (...args: unknown[]) => settingsUpsert(...args),
+    },
+    order: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
     $executeRaw: vi.fn().mockResolvedValue(0),
     weeklyBudget: {
       findMany: (...args: unknown[]) => weeklyBudgetFindMany(...args),
@@ -69,6 +74,16 @@ vi.mock("@/lib/db/prisma", () => {
     },
     Prisma: { Decimal: FakeDecimal },
   };
+});
+
+vi.mock("@/lib/services/monthlySummary", () => ({
+  recomputeMonthlySummary: vi.fn().mockResolvedValue(undefined),
+  invalidateMonthComparisons: vi.fn().mockResolvedValue(undefined),
+}));
+
+// Most tests exercise a month whose periods already exist.
+beforeEach(() => {
+  settingsFindUnique.mockResolvedValue({ periodCount: 5 });
 });
 
 const JULY = new Date(Date.UTC(2026, 6, 1));
@@ -334,6 +349,33 @@ describe("configurable period budgets", () => {
       spentAmount: "40.25",
       remaining: "559.75",
     });
+  });
+
+  it("flags a month whose periods were never created, and creates them on first save", async () => {
+    weeklyBudgetFindMany.mockResolvedValue([]);
+    proteinBudgetFindUnique.mockResolvedValue(null);
+    proteinMonthlySummaryFindUnique.mockResolvedValue(null);
+    queryRaw.mockResolvedValue([]);
+    settingsFindUnique.mockResolvedValueOnce(null);
+    const { getBudgetSummary } = await import("./budgets");
+    expect((await getBudgetSummary("user-1", JULY)).periodsCreated).toBe(false);
+    settingsFindUnique.mockResolvedValueOnce({ periodCount: 3 });
+    expect((await getBudgetSummary("user-1", JULY)).periodsCreated).toBe(true);
+  });
+
+  it("creates the month's periods on the first budget save", async () => {
+    settingsFindUnique.mockResolvedValueOnce(null);
+    const { upsertBudgets } = await import("./budgets");
+    await upsertBudgets("user-1", JULY, { weeks: [{ week: 1, amount: "100.00" }] });
+    expect(settingsUpsert).toHaveBeenCalledTimes(1);
+    expect(settingsUpsert.mock.calls[0]?.[0]).toMatchObject({ create: { periodCount: 5 } });
+  });
+
+  it("does not create periods for a protein-only save", async () => {
+    settingsFindUnique.mockResolvedValueOnce(null);
+    const { upsertBudgets } = await import("./budgets");
+    await upsertBudgets("user-1", JULY, { protein: "50.00" });
+    expect(settingsUpsert).not.toHaveBeenCalled();
   });
 
   it("rejects a budget outside the saved period count before writing", async () => {

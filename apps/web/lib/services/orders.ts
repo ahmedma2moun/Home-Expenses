@@ -1,4 +1,4 @@
-import { lockMonthPeriods, assertPeriodInMonth } from "@/lib/services/monthPeriods";
+import { lockCreatedMonthPeriods, assertPeriodInMonth } from "@/lib/services/monthPeriods";
 import { prisma, isUniqueConstraintViolation } from "@/lib/db/prisma";
 import { AppError } from "@/lib/api/envelope";
 import { assertCategoriesExist } from "@/lib/services/categoryTaxonomy";
@@ -64,7 +64,7 @@ export async function confirmReceipt(
 
   try {
     const orderId = await prisma.$transaction(async (tx) => {
-      const periodCount = await lockMonthPeriods(tx, { userId, periodMonth });
+      const periodCount = await lockCreatedMonthPeriods(tx, { userId, periodMonth });
       assertPeriodInMonth(input.periodWeek, periodCount);
       await assertCategoriesExist(tx, input.items);
 
