@@ -39,12 +39,12 @@ describe("provider selection", () => {
 });
 
 describe("model selection", () => {
-  it("defaults both models to gemini-3.5-flash", () => {
+  it("defaults both models to gemini-3.6-flash", () => {
     delete process.env.EXTRACTION_MODEL;
     delete process.env.ANALYSIS_MODEL;
 
-    expect(getExtractionModel()).toBe("gemini-3.5-flash");
-    expect(getAnalysisModel()).toBe("gemini-3.5-flash");
+    expect(getExtractionModel()).toBe("gemini-3.6-flash");
+    expect(getAnalysisModel()).toBe("gemini-3.6-flash");
   });
 
   it("uses the env override when set", () => {
