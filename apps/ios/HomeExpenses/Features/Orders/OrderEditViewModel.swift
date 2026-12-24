@@ -10,12 +10,12 @@ final class OrderEditViewModel: ObservableObject {
     @Published private(set) var periodCount = 5
     @Published private(set) var loadedPeriodMonth: Date?
     @Published private(set) var periodsError: String?
-    @Published private(set) var periodsCreated = true
+    @Published private(set) var canAddExpenses = true
     /// The month the order was loaded in. Editing in place is always allowed; moving the order to
-    /// another month needs that month's periods to exist.
+    /// another month needs that month's periods to exist with a budget each.
     private var originalPeriodMonth: Date?
     var periodsLoaded: Bool { loadedPeriodMonth == periodMonth }
-    var canAssignPeriod: Bool { periodsCreated || periodMonth == originalPeriodMonth }
+    var canAssignPeriod: Bool { canAddExpenses || periodMonth == originalPeriodMonth }
 
     func loadPeriods() async {
         let month = periodMonth
@@ -23,11 +23,12 @@ final class OrderEditViewModel: ObservableObject {
         periodsError = nil
         do {
             let summary: BudgetSummaryDTO = try await APIClient.shared.get(
-                "/api/v1/budgets/\(MonthLabel.format(month))"
+                "/api/v1/budgets/\(MonthLabel.format(month))",
+                query: MonthLabel.todayQuery()
             )
             guard month == periodMonth, !Task.isCancelled else { return }
             periodCount = summary.periodCount ?? summary.weeks.count
-            periodsCreated = summary.periodsCreated ?? true
+            canAddExpenses = summary.canAddExpenses
             periodWeek = min(periodWeek, periodCount)
             loadedPeriodMonth = month
         } catch {
@@ -131,7 +132,7 @@ final class OrderEditViewModel: ObservableObject {
             return
         }
         guard canAssignPeriod else {
-            errorMessage = "Create periods for this month in Budgets before moving an expense to it."
+            errorMessage = "Create this month's periods and set a budget for each before moving an expense to it."
             return
         }
         guard !items.isEmpty else {

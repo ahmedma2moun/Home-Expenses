@@ -11,6 +11,7 @@ vi.mock("@/lib/services/budgets", () => ({
 
 const routeParams = { params: Promise.resolve({ month: "2026-07" }) };
 const JULY = new Date(Date.UTC(2026, 6, 1));
+const UTC_TODAY = new Date(`${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`);
 const emptyBudget = {
   weeks: [],
   protein: { budgetAmount: null, spentAmount: "0.00", remaining: null },
@@ -41,12 +42,31 @@ describe("GET /api/v1/budgets/:month", () => {
 
     expect(res.status).toBe(200);
     await expect(res.json()).resolves.toEqual({ data: emptyBudget });
-    expect(getBudgetSummary).toHaveBeenCalledWith(DEV_USER_ID, JULY);
+    expect(getBudgetSummary).toHaveBeenCalledWith(DEV_USER_ID, JULY, { today: UTC_TODAY });
   });
 
   it("rejects a malformed month with a 400 rather than querying", async () => {
     const res = await GET(plainRequest(), { params: Promise.resolve({ month: "july" }) });
 
+    expect(res.status).toBe(400);
+    expect(getBudgetSummary).not.toHaveBeenCalled();
+  });
+});
+
+describe("the user's own date", () => {
+  const url = "https://example.com/api/v1/budgets/2026-07?today=";
+
+  it("is passed through so rollover follows their calendar", async () => {
+    getBudgetSummary.mockResolvedValue(emptyBudget);
+    const res = await GET(new Request(`${url}2026-07-11`), routeParams);
+    expect(res.status).toBe(200);
+    expect(getBudgetSummary).toHaveBeenCalledWith(DEV_USER_ID, JULY, {
+      today: new Date("2026-07-11T00:00:00Z"),
+    });
+  });
+
+  it.each(["2026-02-30", "11/07/2026"])("rejects %s", async (today) => {
+    const res = await GET(new Request(`${url}${today}`), routeParams);
     expect(res.status).toBe(400);
     expect(getBudgetSummary).not.toHaveBeenCalled();
   });
@@ -63,7 +83,7 @@ describe("PUT /api/v1/budgets/:month", () => {
     expect(res.status).toBe(200);
     await expect(res.json()).resolves.toEqual({ data: emptyBudget });
     expect(upsertBudgets).toHaveBeenCalledWith(DEV_USER_ID, JULY, body);
-    expect(getBudgetSummary).toHaveBeenCalledWith(DEV_USER_ID, JULY);
+    expect(getBudgetSummary).toHaveBeenCalledWith(DEV_USER_ID, JULY, { today: UTC_TODAY });
   });
 
   it.each([1, 6, 31])("accepts a period-count-only update of %i", async (periodCount) => {

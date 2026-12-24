@@ -64,8 +64,12 @@ export interface MonthSummary {
 }
 
 /** Reads the materialized MonthlySummary/WeeklySummary/ProteinMonthlySummary rows for one month —
- *  never scans OrderItem (§12). */
-export async function getMonthSummary(userId: string, periodMonth: Date): Promise<MonthSummary> {
+ *  never scans OrderItem (§12). `today` is the user's calendar date, for period rollover. */
+export async function getMonthSummary(
+  userId: string,
+  periodMonth: Date,
+  today: Date = new Date(),
+): Promise<MonthSummary> {
   // Read once, reused for both `protein` below and `getBudgetSummary`'s own protein figure — this
   // is the hottest read in the app, so the two don't each pay for the same PK lookup. Kept in the
   // same `Promise.all` as everything else (chained via `.then`, not `await`ed separately) so
@@ -85,7 +89,10 @@ export async function getMonthSummary(userId: string, periodMonth: Date): Promis
     prisma.order.count({ where: { userId, periodMonth } }),
     getUserCurrency(userId),
     proteinRowPromise.then((row) =>
-      getBudgetSummary(userId, periodMonth, row?.totalAmount ?? new Prisma.Decimal(0)),
+      getBudgetSummary(userId, periodMonth, {
+        proteinSpentAmount: row?.totalAmount ?? new Prisma.Decimal(0),
+        today,
+      }),
     ),
   ]);
 

@@ -81,17 +81,27 @@ struct BudgetsView: View {
                         get: { viewModel.weeks.count },
                         set: { viewModel.setPeriodCount($0) }
                     ),
-                    in: 1...31
+                    in: viewModel.periodCountRange
                 )
             } header: {
                 Text("Periods this month")
             } footer: {
-                Text("Reducing the count moves purchases from removed periods into the last period and removes their budgets. Review the last period's budget before saving. Spending totals refresh after saving.")
+                if viewModel.needsBudgets {
+                    Text("Choose how many periods this month has and set a budget for each one. Expenses can't be added to the month until then.")
+                } else {
+                    Text("Reducing the count moves purchases from removed periods into the last period and removes their budgets. Review the last period's budget before saving. Spending totals refresh after saving.")
+                }
             }
 
-            Section("By period") {
-                ForEach(viewModel.weeks) { week in
-                    weekRow(week)
+            if !viewModel.weeks.isEmpty {
+                Section {
+                    ForEach(viewModel.weeks) { week in
+                        weekRow(week)
+                    }
+                } header: {
+                    Text("By period")
+                } footer: {
+                    Text("When a period ends, whatever is left of its budget moves to the next period of the month.")
                 }
             }
 
@@ -172,12 +182,21 @@ struct BudgetsView: View {
                 }
             }
 
+            if week.rolledOverIn > 0 {
+                Text("+\(week.rolledOverIn.formatted(currencyCode: currency)) left over from period \(week.week - 1)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             HStack {
                 Text("Spent \(week.spentAmount.formatted(currencyCode: currency))")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
-                if let remaining = week.remaining {
+                if week.rolledOverOut > 0 {
+                    Text("\(week.rolledOverOut.formatted(currencyCode: currency)) moved to period \(week.week + 1)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else if let remaining = week.remaining {
                     Text("\(remaining < 0 ? "Over by" : "Remaining") \(abs(remaining).formatted(currencyCode: currency))")
                         .font(.caption)
                         .foregroundStyle(remaining < 0 ? .red : .secondary)

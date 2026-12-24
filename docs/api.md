@@ -377,12 +377,13 @@ Response `200`:
     "budget": {
       "periodCount": 5,
       "periodsCreated": true,
+      "readyForExpenses": false,
       "weeks": [
-        { "week": 1, "budgetAmount": "600.00", "spentAmount": "520.00", "remaining": "80.00" },
-        { "week": 2, "budgetAmount": null, "spentAmount": "0.00", "remaining": null },
-        { "week": 3, "budgetAmount": "600.00", "spentAmount": "805.00", "remaining": "-205.00" },
-        { "week": 4, "budgetAmount": null, "spentAmount": "0.00", "remaining": null },
-        { "week": 5, "budgetAmount": "600.00", "spentAmount": "515.00", "remaining": "85.00" }
+        { "week": 1, "budgetAmount": "600.00", "spentAmount": "520.00", "rolledOverIn": "0.00", "rolledOverOut": "0.00", "remaining": "80.00" },
+        { "week": 2, "budgetAmount": null, "spentAmount": "0.00", "rolledOverIn": "0.00", "rolledOverOut": "0.00", "remaining": null },
+        { "week": 3, "budgetAmount": "600.00", "spentAmount": "805.00", "rolledOverIn": "0.00", "rolledOverOut": "0.00", "remaining": "-205.00" },
+        { "week": 4, "budgetAmount": null, "spentAmount": "0.00", "rolledOverIn": "0.00", "rolledOverOut": "0.00", "remaining": null },
+        { "week": 5, "budgetAmount": "600.00", "spentAmount": "515.00", "rolledOverIn": "0.00", "rolledOverOut": "0.00", "remaining": "85.00" }
       ],
       "protein": { "budgetAmount": "350.00", "spentAmount": "310.00", "remaining": "40.00" },
       "month": { "budgetAmount": null, "spentAmount": "2150.00", "remaining": null }
@@ -404,10 +405,26 @@ the one exception: it **excludes** protein items, so `sum(weeks[].totalAmount) +
 ≈ totalAmount` (protein spend isn't dropped, it's just never split across weeks — see BR-2's protein
 ask). `protein` is a separate lens on spend already counted above, not a subtraction from it.
 
-`budget.periodsCreated` is `false` until periods are created for the month (a `PUT /budgets/:month` that
-sets `periodCount` or `weeks` creates them); while it is `false`, `periodCount` shows the legacy default of 5, and
-`POST /receipts/:id/confirm` — or a `PATCH /orders/:id` that moves an order into the month — is rejected with
-`VALIDATION_ERROR` ("Create periods for this month before adding expenses to it.").
+`budget.periodsCreated` is `false` until the user creates periods for the month (a
+`PUT /budgets/:month` with an explicit `periodCount`). While it is `false` the month has no periods:
+`periodCount: 5` and its `weeks` are only a legacy shape for older clients, and should not be shown as
+periods the user chose. `budget.readyForExpenses` is `true` once periods exist **and** every one has a
+budget. Until then `POST /receipts/:id/confirm` — or a `PATCH /orders/:id` that moves an order into
+the month — is rejected with `VALIDATION_ERROR`. Editing an order within its current month is still
+allowed.
+
+**Rollover.** When a period is over, whatever is left of its budget moves to the next period of the
+same month: it appears as `rolledOverOut` on the ended period and `rolledOverIn` on the next, and
+cascades if that one is over too. `remaining` is `budgetAmount + rolledOverIn − spentAmount −
+rolledOverOut`; `budgetAmount` stays the user's own target. Only a surplus moves (an overspent period
+keeps its negative `remaining`), nothing crosses into another month, and a next period without a
+budget receives nothing. `month` totals are unaffected. It is computed on every read, never stored, so
+a purchase logged late into an ended period corrects it.
+
+Periods split the month into equal blocks of `floor(days / periodCount)` days, the last one taking
+the extra days (3 periods in a 31-day month: 1–10, 11–20, 21–31). Pass `?today=YYYY-MM-DD`, the date
+on the user's calendar, to `GET /analytics/month/:month` and `GET`/`PUT /budgets/:month` to decide
+which are over; it defaults to the UTC date.
 
 `weeks` has `budget.periodCount` entries (default 5), zero-filled for each configured period with no (non-protein)
 spending — the month total split by `Order.periodWeek`, total-only (no per-category breakdown per
@@ -453,12 +470,14 @@ Prefill for a budgets-editing screen. Returns exactly the `budget` object descri
 {
   "data": {
     "periodCount": 5,
+    "periodsCreated": true,
+    "readyForExpenses": false,
     "weeks": [
-      { "week": 1, "budgetAmount": "600.00", "spentAmount": "520.00", "remaining": "80.00" },
-      { "week": 2, "budgetAmount": null, "spentAmount": "0.00", "remaining": null },
-      { "week": 3, "budgetAmount": "600.00", "spentAmount": "805.00", "remaining": "-205.00" },
-      { "week": 4, "budgetAmount": null, "spentAmount": "0.00", "remaining": null },
-      { "week": 5, "budgetAmount": "600.00", "spentAmount": "515.00", "remaining": "85.00" }
+      { "week": 1, "budgetAmount": "600.00", "spentAmount": "520.00", "rolledOverIn": "0.00", "rolledOverOut": "0.00", "remaining": "80.00" },
+      { "week": 2, "budgetAmount": null, "spentAmount": "0.00", "rolledOverIn": "0.00", "rolledOverOut": "0.00", "remaining": null },
+      { "week": 3, "budgetAmount": "600.00", "spentAmount": "805.00", "rolledOverIn": "0.00", "rolledOverOut": "0.00", "remaining": "-205.00" },
+      { "week": 4, "budgetAmount": null, "spentAmount": "0.00", "rolledOverIn": "0.00", "rolledOverOut": "0.00", "remaining": null },
+      { "week": 5, "budgetAmount": "600.00", "spentAmount": "515.00", "rolledOverIn": "0.00", "rolledOverOut": "0.00", "remaining": "85.00" }
     ],
     "protein": { "budgetAmount": "350.00", "spentAmount": "310.00", "remaining": "40.00" },
     "month": { "budgetAmount": null, "spentAmount": "1840.00", "remaining": null }
@@ -473,7 +492,8 @@ an omitted `weeks`/`protein` leaves that budget untouched, and a `weeks` entry o
 named in it (the other weeks in the month are left alone). A week's own `amount: null` deletes just
 that week's budget (back to unset), same convention as `protein: null` for the protein budget.
 Omitting `weeks`/`protein` leaves each untouched. At least one of `weeks`, `protein`, or
-`periodCount` is required. `periodCount` optionally sets this month’s count (integer 1–31).
+`periodCount` is required. `periodCount` sets this month’s count (integer 1–31); it is mandatory
+alongside `weeks` when the month has no periods yet — there is no default count.
 `weeks` holds 1–31 entries, one per configured period number — a duplicate or out-of-range
 period is a `400`. Reducing the count moves purchases from removed periods into the last
 remaining period and removes their budgets in the same transaction.
@@ -978,7 +998,8 @@ envelope convention) when the configured AI provider itself returns an error —
 
 ### Configurable monthly periods
 
-The app now calls the former weeks **periods**. Existing months default to five periods;
+The app now calls the former weeks **periods**. Months never default to a period count — the
+user creates them. In months from before this feature,
 existing assignments, spending, and budgets are reused without a backfill. For compatibility,
 the v1 JSON keys `weeks`, `week`, and `periodWeek` retain their names but refer to periods.
 

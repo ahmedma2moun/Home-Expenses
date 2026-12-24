@@ -33,8 +33,8 @@ final class ReviewViewModel: ObservableObject {
     @Published private(set) var periodCount = 5
     @Published private(set) var loadedPeriodMonth: Date?
     @Published private(set) var periodsError: String?
-    /// False when the selected month has no periods yet — expenses can't be added to it.
-    @Published private(set) var periodsCreated = true
+    /// False until the selected month has periods with a budget each — expenses can't be added to it.
+    @Published private(set) var canAddExpenses = true
     private var hasChosenPeriod = false
     var periodsLoaded: Bool { loadedPeriodMonth == periodMonth }
 
@@ -49,11 +49,12 @@ final class ReviewViewModel: ObservableObject {
         periodsError = nil
         do {
             let summary: BudgetSummaryDTO = try await APIClient.shared.get(
-                "/api/v1/budgets/\(MonthLabel.format(month))"
+                "/api/v1/budgets/\(MonthLabel.format(month))",
+                query: MonthLabel.todayQuery()
             )
             guard month == periodMonth, !Task.isCancelled else { return }
             periodCount = summary.periodCount ?? summary.weeks.count
-            periodsCreated = summary.periodsCreated ?? true
+            canAddExpenses = summary.canAddExpenses
             if hasChosenPeriod {
                 periodWeek = min(periodWeek, periodCount)
             } else {
@@ -281,8 +282,8 @@ final class ReviewViewModel: ObservableObject {
             errorMessage = "Wait for periods to load before saving."
             return
         }
-        guard periodsCreated else {
-            errorMessage = "Create periods for this month in Budgets before adding expenses."
+        guard canAddExpenses else {
+            errorMessage = "Create this month's periods and set a budget for each before adding expenses."
             return
         }
         guard !items.isEmpty else {

@@ -4,7 +4,7 @@ import {
   assertPeriodInMonth,
   getMonthPeriodState,
   getPeriodCount,
-  lockCreatedMonthPeriods,
+  lockReadyMonthPeriods,
   lockMonthPeriods,
   resizeMonthPeriods,
 } from "./monthPeriods";
@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   upsert: vi.fn(),
   updateMany: vi.fn(),
   deleteMany: vi.fn(),
+  count: vi.fn(),
   executeRaw: vi.fn(),
   recompute: vi.fn(),
   invalidate: vi.fn(),
@@ -22,7 +23,7 @@ vi.mock("@/lib/db/prisma", () => {
   const client = {
     monthPeriodSettings: { findUnique: mocks.findUnique, upsert: mocks.upsert },
     order: { updateMany: mocks.updateMany },
-    weeklyBudget: { deleteMany: mocks.deleteMany },
+    weeklyBudget: { deleteMany: mocks.deleteMany, count: mocks.count },
     $executeRaw: mocks.executeRaw,
   };
   return {
@@ -58,11 +59,23 @@ describe("monthly periods", () => {
 
   it("refuses to lock a month whose periods were never created", async () => {
     mocks.findUnique.mockResolvedValue(null);
-    await expect(prisma.$transaction((tx) => lockCreatedMonthPeriods(tx, scope))).rejects.toThrow(
+    await expect(prisma.$transaction((tx) => lockReadyMonthPeriods(tx, scope))).rejects.toThrow(
       "Create periods for this month",
     );
     mocks.findUnique.mockResolvedValue({ periodCount: 4 });
-    expect(await prisma.$transaction((tx) => lockCreatedMonthPeriods(tx, scope))).toBe(4);
+    mocks.count.mockResolvedValue(4);
+    expect(await prisma.$transaction((tx) => lockReadyMonthPeriods(tx, scope))).toBe(4);
+  });
+
+  it("refuses a month with a period that has no budget", async () => {
+    mocks.findUnique.mockResolvedValue({ periodCount: 4 });
+    mocks.count.mockResolvedValue(3);
+    await expect(prisma.$transaction((tx) => lockReadyMonthPeriods(tx, scope))).rejects.toThrow(
+      "Set a budget for every period",
+    );
+    expect(mocks.count).toHaveBeenCalledWith({
+      where: { ...scope, periodWeek: { gte: 1, lte: 4 } },
+    });
   });
 
   it("uses the saved count and locks all writes for that user before reading it", async () => {

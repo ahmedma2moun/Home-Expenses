@@ -7,7 +7,9 @@ interface MonthScope {
   periodMonth: Date;
 }
 
-/** Legacy months (no settings row) keep showing the original five periods. */
+/** Reported for months without a settings row only so orders saved before periods were configurable
+ *  stay readable, and so older apps (which render `1...periodCount`) don't crash on a zero. It is
+ *  never written: `upsertBudgets` requires an explicit count to create a month's periods. */
 const LEGACY_PERIOD_COUNT = 5;
 
 export interface MonthPeriodState {
@@ -48,13 +50,26 @@ export async function lockMonthPeriods(tx: Prisma.TransactionClient, scope: Mont
   return (await lockMonthPeriodState(tx, scope)).periodCount;
 }
 
-/** Same as `lockMonthPeriods`, but refuses a month the user hasn't created periods for. */
-export async function lockCreatedMonthPeriods(tx: Prisma.TransactionClient, scope: MonthScope) {
+/**
+ * Same as `lockMonthPeriods`, but refuses a month that can't take expenses yet: the user must have
+ * created its periods and given every one of them a budget.
+ */
+export async function lockReadyMonthPeriods(tx: Prisma.TransactionClient, scope: MonthScope) {
   const state = await lockMonthPeriodState(tx, scope);
   if (!state.created) {
     throw new AppError(
       "VALIDATION_ERROR",
       "Create periods for this month before adding expenses to it.",
+      400,
+    );
+  }
+  const budgetedPeriods = await tx.weeklyBudget.count({
+    where: { ...scope, periodWeek: { gte: 1, lte: state.periodCount } },
+  });
+  if (budgetedPeriods < state.periodCount) {
+    throw new AppError(
+      "VALIDATION_ERROR",
+      "Set a budget for every period in this month before adding expenses to it.",
       400,
     );
   }

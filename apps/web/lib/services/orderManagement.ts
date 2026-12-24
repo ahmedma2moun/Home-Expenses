@@ -1,6 +1,6 @@
 import {
   lockMonthPeriods,
-  lockCreatedMonthPeriods,
+  lockReadyMonthPeriods,
   assertPeriodInMonth,
   lockPeriodWrites,
 } from "@/lib/services/monthPeriods";
@@ -55,7 +55,7 @@ export async function updateOrder(
     // Moving an order into another month is adding an expense to it, so that month needs periods.
     // Editing in place stays allowed for legacy months that never had periods created.
     const isMove = nextPeriodMonth !== null && !sameMonth(nextPeriodMonth, existing.periodMonth);
-    const periodCount = await (isMove ? lockCreatedMonthPeriods : lockMonthPeriods)(tx, {
+    const periodCount = await (isMove ? lockReadyMonthPeriods : lockMonthPeriods)(tx, {
       userId,
       periodMonth: nextPeriodMonth ?? existing.periodMonth,
     });

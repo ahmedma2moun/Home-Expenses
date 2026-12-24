@@ -21,6 +21,9 @@ class FakeDecimal {
   sub(other: FakeDecimal): FakeDecimal {
     return new FakeDecimal(this.value - other.value);
   }
+  gt(other: FakeDecimal): boolean {
+    return this.value > other.value;
+  }
   toFixed(n: number): string {
     return this.value.toFixed(n);
   }
@@ -87,6 +90,7 @@ beforeEach(() => {
 });
 
 const JULY = new Date(Date.UTC(2026, 6, 1));
+const NO_ROLLOVER = { rolledOverIn: "0.00", rolledOverOut: "0.00" };
 
 afterEach(() => {
   vi.clearAllMocks();
@@ -100,14 +104,14 @@ describe("getBudgetSummary", () => {
     queryRaw.mockResolvedValue([]);
 
     const { getBudgetSummary } = await import("./budgets");
-    const summary = await getBudgetSummary("user-1", JULY);
+    const summary = await getBudgetSummary("user-1", JULY, { today: JULY });
 
     expect(summary.weeks).toEqual([
-      { week: 1, budgetAmount: null, spentAmount: "0.00", remaining: null },
-      { week: 2, budgetAmount: null, spentAmount: "0.00", remaining: null },
-      { week: 3, budgetAmount: null, spentAmount: "0.00", remaining: null },
-      { week: 4, budgetAmount: null, spentAmount: "0.00", remaining: null },
-      { week: 5, budgetAmount: null, spentAmount: "0.00", remaining: null },
+      { week: 1, budgetAmount: null, spentAmount: "0.00", ...NO_ROLLOVER, remaining: null },
+      { week: 2, budgetAmount: null, spentAmount: "0.00", ...NO_ROLLOVER, remaining: null },
+      { week: 3, budgetAmount: null, spentAmount: "0.00", ...NO_ROLLOVER, remaining: null },
+      { week: 4, budgetAmount: null, spentAmount: "0.00", ...NO_ROLLOVER, remaining: null },
+      { week: 5, budgetAmount: null, spentAmount: "0.00", ...NO_ROLLOVER, remaining: null },
     ]);
     expect(summary.protein).toEqual({ budgetAmount: null, spentAmount: "0.00", remaining: null });
     expect(summary.month).toEqual({ budgetAmount: null, spentAmount: "0.00", remaining: null });
@@ -123,7 +127,7 @@ describe("getBudgetSummary", () => {
     queryRaw.mockResolvedValue([]);
 
     const { getBudgetSummary } = await import("./budgets");
-    await getBudgetSummary("user-1", JULY);
+    await getBudgetSummary("user-1", JULY, { today: JULY });
 
     expect(weeklyBudgetFindMany).toHaveBeenCalledWith({
       where: { userId: "user-1", periodMonth: JULY },
@@ -148,12 +152,13 @@ describe("getBudgetSummary", () => {
     ]);
 
     const { getBudgetSummary } = await import("./budgets");
-    const summary = await getBudgetSummary("user-1", JULY);
+    const summary = await getBudgetSummary("user-1", JULY, { today: JULY });
 
     expect(summary.weeks[0]).toEqual({
       week: 1,
       budgetAmount: "600.00",
       spentAmount: "500.00",
+      ...NO_ROLLOVER,
       remaining: "100.00",
     });
     // Over budget reads as a negative remaining, not clamped to zero — the point is to show it.
@@ -161,6 +166,7 @@ describe("getBudgetSummary", () => {
       week: 3,
       budgetAmount: "600.00",
       spentAmount: "830.00",
+      ...NO_ROLLOVER,
       remaining: "-230.00",
     });
     expect(summary.protein).toEqual({
@@ -185,7 +191,7 @@ describe("getBudgetSummary", () => {
     ]);
 
     const { getBudgetSummary } = await import("./budgets");
-    const summary = await getBudgetSummary("user-1", JULY);
+    const summary = await getBudgetSummary("user-1", JULY, { today: JULY });
 
     // 1330 (weeks 1+3's live spend) + 310 (protein spend) — spend is totalled even though the
     // budget side stays unset.
@@ -206,7 +212,7 @@ describe("getBudgetSummary", () => {
     queryRaw.mockResolvedValue([{ periodWeek: 1, total: new FakeDecimal(300) }]);
 
     const { getBudgetSummary } = await import("./budgets");
-    const summary = await getBudgetSummary("user-1", JULY);
+    const summary = await getBudgetSummary("user-1", JULY, { today: JULY });
 
     expect(summary.month).toEqual({
       budgetAmount: "2050.00", // 350*5 + 300
@@ -226,7 +232,7 @@ describe("getBudgetSummary", () => {
     queryRaw.mockResolvedValue([]);
 
     const { getBudgetSummary } = await import("./budgets");
-    await getBudgetSummary("user-1", JULY);
+    await getBudgetSummary("user-1", JULY, { today: JULY });
 
     const [strings] = queryRaw.mock.calls[0] as [readonly string[]];
     const sql = strings.join("");
@@ -242,11 +248,9 @@ describe("getBudgetSummary", () => {
     queryRaw.mockResolvedValue([]);
 
     const { getBudgetSummary } = await import("./budgets");
-    const summary = await getBudgetSummary(
-      "user-1",
-      JULY,
-      new FakeDecimal(75) as unknown as Prisma.Decimal,
-    );
+    const summary = await getBudgetSummary("user-1", JULY, {
+      proteinSpentAmount: new FakeDecimal(75) as unknown as Prisma.Decimal,
+    });
 
     expect(proteinMonthlySummaryFindUnique).not.toHaveBeenCalled();
     expect(summary.protein.spentAmount).toBe("75.00");
@@ -262,7 +266,7 @@ describe("getBudgetSummary", () => {
     queryRaw.mockResolvedValue([{ periodWeek: 9, total: new FakeDecimal(40) }]);
 
     const { getBudgetSummary } = await import("./budgets");
-    const summary = await getBudgetSummary("user-1", JULY);
+    const summary = await getBudgetSummary("user-1", JULY, { today: JULY });
 
     expect(summary.month.spentAmount).toBe("40.00");
   });
@@ -340,7 +344,7 @@ describe("configurable period budgets", () => {
     proteinMonthlySummaryFindUnique.mockResolvedValue(null);
     queryRaw.mockResolvedValue([{ periodWeek: 6, total: "40.25" }]);
     const { getBudgetSummary } = await import("./budgets");
-    const summary = await getBudgetSummary("user-1", JULY);
+    const summary = await getBudgetSummary("user-1", JULY, { today: JULY });
     expect(summary.periodCount).toBe(6);
     expect(summary.weeks).toHaveLength(6);
     expect(summary.weeks[5]?.remaining).toBe("59.75");
@@ -358,17 +362,76 @@ describe("configurable period budgets", () => {
     queryRaw.mockResolvedValue([]);
     settingsFindUnique.mockResolvedValueOnce(null);
     const { getBudgetSummary } = await import("./budgets");
-    expect((await getBudgetSummary("user-1", JULY)).periodsCreated).toBe(false);
+    expect((await getBudgetSummary("user-1", JULY, { today: JULY })).periodsCreated).toBe(false);
     settingsFindUnique.mockResolvedValueOnce({ periodCount: 3 });
-    expect((await getBudgetSummary("user-1", JULY)).periodsCreated).toBe(true);
+    expect((await getBudgetSummary("user-1", JULY, { today: JULY })).periodsCreated).toBe(true);
   });
 
-  it("creates the month's periods on the first budget save", async () => {
+  it("creates the month's periods from the explicit count on the first save", async () => {
     settingsFindUnique.mockResolvedValueOnce(null);
     const { upsertBudgets } = await import("./budgets");
-    await upsertBudgets("user-1", JULY, { weeks: [{ week: 1, amount: "100.00" }] });
+    await upsertBudgets("user-1", JULY, {
+      periodCount: 5,
+      weeks: [{ week: 1, amount: "100.00" }],
+    });
     expect(settingsUpsert).toHaveBeenCalledTimes(1);
     expect(settingsUpsert.mock.calls[0]?.[0]).toMatchObject({ create: { periodCount: 5 } });
+  });
+
+  it("never falls back to a default count to create a month's periods", async () => {
+    settingsFindUnique.mockResolvedValueOnce(null);
+    const { upsertBudgets } = await import("./budgets");
+    await expect(
+      upsertBudgets("user-1", JULY, { weeks: [{ week: 1, amount: "100.00" }] }),
+    ).rejects.toThrow("Choose how many periods");
+    expect(settingsUpsert).not.toHaveBeenCalled();
+    expect(weeklyBudgetUpsert).not.toHaveBeenCalled();
+  });
+
+  describe("with three periods of 100 each", () => {
+    beforeEach(() => {
+      settingsFindUnique.mockResolvedValue({ periodCount: 3 });
+      weeklyBudgetFindMany.mockResolvedValue(
+        [1, 2, 3].map((week) => ({ periodWeek: week, amount: new FakeDecimal("100.00") })),
+      );
+      proteinBudgetFindUnique.mockResolvedValue(null);
+      proteinMonthlySummaryFindUnique.mockResolvedValue(null);
+      queryRaw.mockResolvedValue([{ periodWeek: 1, total: "60.00" }]);
+    });
+
+    it("rolls an ended period's leftover into the next without changing the month", async () => {
+      const { getBudgetSummary } = await import("./budgets");
+      const summary = await getBudgetSummary("user-1", JULY, {
+        today: new Date("2026-07-11T00:00:00Z"),
+      });
+      expect(summary.readyForExpenses).toBe(true);
+      expect(summary.weeks[0]).toMatchObject({ rolledOverOut: "40.00", remaining: "0.00" });
+      expect(summary.weeks[1]).toMatchObject({
+        budgetAmount: "100.00",
+        rolledOverIn: "40.00",
+        remaining: "140.00",
+      });
+      expect(summary.month.remaining).toBe("240.00");
+    });
+
+    it("is not ready for expenses, and rolls nothing, before the periods are created", async () => {
+      settingsFindUnique.mockResolvedValue(null);
+      const { getBudgetSummary } = await import("./budgets");
+      const summary = await getBudgetSummary("user-1", JULY, {
+        today: new Date("2026-08-01T00:00:00Z"),
+      });
+      expect(summary.readyForExpenses).toBe(false);
+      expect(summary.weeks[1]?.rolledOverIn).toBe("0.00");
+    });
+
+    it("is not ready for expenses while a period has no budget", async () => {
+      weeklyBudgetFindMany.mockResolvedValue([
+        { periodWeek: 1, amount: new FakeDecimal("100.00") },
+      ]);
+      const { getBudgetSummary } = await import("./budgets");
+      const summary = await getBudgetSummary("user-1", JULY, { today: JULY });
+      expect(summary).toMatchObject({ periodsCreated: true, readyForExpenses: false });
+    });
   });
 
   it("does not create periods for a protein-only save", async () => {

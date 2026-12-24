@@ -14,7 +14,12 @@ struct WeekBudgetDTO: Decodable, Identifiable, Sendable {
     /// `WeekTotalDTO.totalAmount` shown in the by-week breakdown either, which excludes
     /// tax/discount/tips on top of protein.
     let spentAmount: MoneyString
-    /// `nil` when `budgetAmount` is `nil`; otherwise `budgetAmount - spentAmount` (can be negative).
+    /// Leftover received from the previous period once it ended, and leftover handed to the next one.
+    /// Absent from older servers, which never rolled anything over.
+    var rolledOverIn: MoneyString?
+    var rolledOverOut: MoneyString?
+    /// `nil` when `budgetAmount` is `nil`; otherwise
+    /// `budgetAmount + rolledOverIn - spentAmount - rolledOverOut` (can be negative).
     let remaining: MoneyString?
 }
 
@@ -46,9 +51,22 @@ struct BudgetSummaryDTO: Decodable, Sendable {
     /// False until the user creates periods for the month. Absent from older servers, which
     /// always treated a month as having periods.
     var periodsCreated: Bool?
+    /// True once periods exist and every one has a budget — expenses can't be added before that.
+    var readyForExpenses: Bool?
     let weeks: [WeekBudgetDTO]
     let protein: ProteinBudgetDTO
     let month: MonthBudgetDTO
+
+    var canAddExpenses: Bool { readyForExpenses ?? periodsCreated ?? true }
+
+    /// The periods worth showing. A month whose periods were never created has none of its own — the
+    /// server's default five are only a legacy shape — except those that already hold a budget or
+    /// spending from before periods were configurable.
+    var visibleWeeks: [WeekBudgetDTO] {
+        guard periodsCreated == false else { return weeks }
+        let lastUsed = weeks.last { $0.budgetAmount != nil || $0.spentAmount.value != 0 }?.week ?? 0
+        return weeks.filter { $0.week <= lastUsed }
+    }
 }
 
 /// Body of `PUT /api/v1/budgets/:month`. A partial update: an omitted `weeks`/`protein` leaves that

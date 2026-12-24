@@ -22,6 +22,13 @@ enum MonthLabel {
         return Calendar.current.date(from: DateComponents(year: year, month: month, day: 1))
     }
 
+    /// `?today=YYYY-MM-DD` — the date on this device's calendar. The server decides from it which
+    /// periods are over, and has no other way to know the user's time zone.
+    static func todayQuery(_ date: Date = Date()) -> [URLQueryItem] {
+        let day = Calendar.current.component(.day, from: date)
+        return [URLQueryItem(name: "today", value: "\(format(date))-\(String(format: "%02d", day))")]
+    }
+
     static func startOfMonth(_ date: Date) -> Date {
         let components = Calendar.current.dateComponents([.year, .month], from: date)
         return Calendar.current.date(from: components) ?? date

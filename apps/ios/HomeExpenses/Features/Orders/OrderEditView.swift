@@ -6,6 +6,7 @@ struct OrderEditView: View {
     @StateObject private var viewModel: OrderEditViewModel
     @Environment(\.dismiss) private var dismiss
     @State private var showingDeleteConfirmation = false
+    @State private var showingBudgets = false
 
     /// Called after a successful save or delete, so the list behind this screen can refresh.
     var onChanged: () -> Void
@@ -30,6 +31,11 @@ struct OrderEditView: View {
                 }
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .sheet(isPresented: $showingBudgets) {
+            BudgetsView(month: viewModel.periodMonth, currency: viewModel.currency) {
+                Task { await viewModel.loadPeriods() }
             }
         }
         .navigationTitle("Edit order")
@@ -58,8 +64,10 @@ struct OrderEditView: View {
             Section("Order") {
                 TextField("Merchant", text: $viewModel.merchant)
                 monthRow
-                weekRow
-                    .disabled(!viewModel.periodsLoaded)
+                if viewModel.canAssignPeriod {
+                    weekRow
+                        .disabled(!viewModel.periodsLoaded)
+                }
                 periodLoadingRow
                 TextField("Currency", text: $viewModel.currency)
                     .textInputAutocapitalization(.characters)
@@ -131,9 +139,14 @@ struct OrderEditView: View {
         } else if !viewModel.periodsLoaded {
             ProgressView("Loading periods…")
         } else if !viewModel.canAssignPeriod {
-            Text("No periods for this month yet. Create them in Budgets first.")
-                .font(.footnote)
-                .foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Create this month's periods and set a budget for each one first.")
+                    .font(.footnote)
+                    .foregroundStyle(.orange)
+                Button("Set up periods and budgets") { showingBudgets = true }
+                    .font(.footnote)
+                    .buttonStyle(.borderless)
+            }
         }
     }
 

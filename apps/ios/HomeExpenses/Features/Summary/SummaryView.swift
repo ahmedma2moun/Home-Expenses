@@ -127,9 +127,18 @@ struct SummaryView: View {
                 }
             }
 
-            if !summary.weeks.isEmpty {
+            if summary.budget?.canAddExpenses == false {
+                Section {
+                    Button("Set up periods and budgets") { showingBudgets = true }
+                } footer: {
+                    Text("Create this month's periods and set a budget for each one before adding expenses.")
+                }
+            }
+
+            let weeks = visibleWeeks(in: summary)
+            if !weeks.isEmpty {
                 Section("By period") {
-                    ForEach(summary.weeks) { week in
+                    ForEach(weeks) { week in
                         weekRow(
                             week,
                             budget: budgetForWeek(week.week, in: summary),
@@ -215,7 +224,16 @@ struct SummaryView: View {
                     .monospacedDigit()
                     .foregroundStyle(week.itemCount > 0 ? .primary : .secondary)
             }
-            if let remaining = budget?.remaining?.value {
+            if let rolledOver = budget?.rolledOverIn?.value, rolledOver > 0 {
+                Text("Includes \(rolledOver.formatted(currencyCode: currency)) left over from period \(week.week - 1)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if let rolledOver = budget?.rolledOverOut?.value, rolledOver > 0 {
+                Text("\(rolledOver.formatted(currencyCode: currency)) rolled over to period \(week.week + 1)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if let remaining = budget?.remaining?.value {
                 Text("\(remaining < 0 ? "Over by" : "Remaining") \(abs(remaining).formatted(currencyCode: currency))")
                     .font(.caption)
                     .foregroundStyle(remaining < 0 ? .red : .secondary)
@@ -229,6 +247,13 @@ struct SummaryView: View {
     /// caller's `week`, so this matches on the week number rather than assuming index parity.
     private func budgetForWeek(_ week: Int, in summary: MonthSummaryDTO) -> WeekBudgetDTO? {
         summary.budget?.weeks.first { $0.week == week }
+    }
+
+    /// Hides the server's default periods for a month the user hasn't created any for.
+    private func visibleWeeks(in summary: MonthSummaryDTO) -> [WeekTotalDTO] {
+        guard let budget = summary.budget else { return summary.weeks }
+        let visible = Set(budget.visibleWeeks.map(\.week))
+        return summary.weeks.filter { visible.contains($0.week) }
     }
 
     /// Cash spend for the whole month when known (nets out tax/discount/`actualPaid`, protein

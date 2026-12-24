@@ -12,6 +12,8 @@ struct EditableWeekBudget: Identifiable {
     /// field being edited.
     let spentAmount: Decimal
     let remaining: Decimal?
+    var rolledOverIn: Decimal = 0
+    var rolledOverOut: Decimal = 0
 
     var id: Int { week }
 }
@@ -31,6 +33,8 @@ final class BudgetsViewModel: ObservableObject {
     @Published private(set) var monthBudget: Decimal?
     @Published private(set) var monthSpent: Decimal = 0
     @Published private(set) var monthRemaining: Decimal?
+    /// False until the user has created periods for this month; the form then starts with none.
+    @Published private(set) var periodsCreated = false
     @Published private(set) var isLoading = false
     @Published private(set) var isSaving = false
     /// Set only when the initial load fails — the form stays hidden until it clears, same as
@@ -56,7 +60,10 @@ final class BudgetsViewModel: ObservableObject {
 
         do {
             let label = MonthLabel.format(selectedMonth)
-            let summary: BudgetSummaryDTO = try await client.get("/api/v1/budgets/\(label)")
+            let summary: BudgetSummaryDTO = try await client.get(
+                "/api/v1/budgets/\(label)",
+                query: MonthLabel.todayQuery()
+            )
             apply(summary)
             isLoaded = true
         } catch {
@@ -65,8 +72,13 @@ final class BudgetsViewModel: ObservableObject {
         }
     }
 
+    /// A month can go without periods until they're created, but can't lose them all afterwards.
+    var periodCountRange: ClosedRange<Int> { (periodsCreated ? 1 : 0)...31 }
+
+    var needsBudgets: Bool { weeks.isEmpty || weeks.contains { !$0.hasBudget } }
+
     func setPeriodCount(_ count: Int) {
-        guard (1...31).contains(count) else { return }
+        guard periodCountRange.contains(count) else { return }
         if count < weeks.count {
             weeks = Array(weeks.prefix(count))
         } else if count > weeks.count {
@@ -89,10 +101,8 @@ final class BudgetsViewModel: ObservableObject {
     }
 
     func save() async {
-        // `weeks` is only populated once `load()` succeeds — saving before that would send
-        // `BudgetUpdateRequest(weeks: [])`, which `BudgetUpdateRequestSchema`'s `.min(1)` rejects.
-        // The UI disables Save until `isLoaded`, so this is a defensive backstop, not the primary
-        // guard.
+        // Saving before `load()` succeeds would send defaults over real budgets. The UI disables
+        // Save until `isLoaded`, so this is a defensive backstop, not the primary guard.
         guard isLoaded else {
             errorMessage = "Couldn't save budgets — try reloading first."
             return
@@ -105,8 +115,9 @@ final class BudgetsViewModel: ObservableObject {
         defer { isSaving = false }
 
         let request = BudgetUpdateRequest(
-            periodCount: weeks.count,
-            weeks: weeks.map { week in
+            // With no periods chosen there are none to create — only the protein budget is saved.
+            periodCount: weeks.isEmpty ? nil : weeks.count,
+            weeks: weeks.isEmpty ? nil : weeks.map { week in
                 WeekBudgetInput(
                     week: week.week,
                     amount: week.hasBudget ? .value(week.amount.wireString) : .cleared
@@ -117,7 +128,11 @@ final class BudgetsViewModel: ObservableObject {
 
         do {
             let label = MonthLabel.format(selectedMonth)
-            let summary: BudgetSummaryDTO = try await client.put("/api/v1/budgets/\(label)", body: request)
+            let summary: BudgetSummaryDTO = try await client.put(
+                "/api/v1/budgets/\(label)",
+                query: MonthLabel.todayQuery(),
+                body: request
+            )
             apply(summary)
             didSave = true
         } catch {
@@ -126,13 +141,16 @@ final class BudgetsViewModel: ObservableObject {
     }
 
     private func apply(_ summary: BudgetSummaryDTO) {
-        weeks = summary.weeks.map { week in
+        periodsCreated = summary.periodsCreated ?? true
+        weeks = summary.visibleWeeks.map { week in
             EditableWeekBudget(
                 week: week.week,
                 hasBudget: week.budgetAmount != nil,
                 amount: week.budgetAmount?.value ?? 0,
                 spentAmount: week.spentAmount.value,
-                remaining: week.remaining?.value
+                remaining: week.remaining?.value,
+                rolledOverIn: week.rolledOverIn?.value ?? 0,
+                rolledOverOut: week.rolledOverOut?.value ?? 0
             )
         }
         hasProteinBudget = summary.protein.budgetAmount != nil

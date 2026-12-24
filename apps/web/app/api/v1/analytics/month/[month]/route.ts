@@ -1,5 +1,5 @@
 import { withApi } from "@/lib/api/withApi";
-import { monthLabelSchema } from "@/lib/api/schemas/common";
+import { monthLabelSchema, parseToday } from "@/lib/api/schemas/common";
 import { parseMonthLabel } from "@/lib/services/period";
 import { getMonthSummary } from "@/lib/services/analytics";
 
@@ -13,6 +13,6 @@ export async function GET(req: Request, { params }: RouteParams) {
   const { month } = await params;
   return withApi(req, ({ userId }) => {
     const periodMonth = parseMonthLabel(monthLabelSchema.parse(month));
-    return getMonthSummary(userId, periodMonth);
+    return getMonthSummary(userId, periodMonth, parseToday(req.url));
   });
 }

@@ -57,7 +57,10 @@ final class SummaryViewModel: ObservableObject {
 
         do {
             let label = MonthLabel.format(month)
-            let result: MonthSummaryDTO = try await client.get("/api/v1/analytics/month/\(label)")
+            let result: MonthSummaryDTO = try await client.get(
+                "/api/v1/analytics/month/\(label)",
+                query: MonthLabel.todayQuery()
+            )
             guard month == selectedMonth else { return }
             summary = result
         } catch {

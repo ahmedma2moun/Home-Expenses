@@ -14,6 +14,7 @@ struct ReviewView: View {
     }
 
     @StateObject private var viewModel: ReviewViewModel
+    @State private var showingBudgets = false
     @FocusState private var focusedField: Field?
     var onConfirmed: () -> Void
 
@@ -42,6 +43,11 @@ struct ReviewView: View {
                     .task {
                         await viewModel.checkPrices()
                     }
+            }
+        }
+        .sheet(isPresented: $showingBudgets) {
+            BudgetsView(month: viewModel.periodMonth, currency: viewModel.currency) {
+                Task { await viewModel.loadPeriods() }
             }
         }
         .navigationTitle("Review")
@@ -88,10 +94,14 @@ struct ReviewView: View {
                     HStack {
                         Text("Period")
                         Spacer()
-                        weekMenu
-                            .disabled(!viewModel.periodsLoaded)
-                        periodLoadingRow
+                        if viewModel.canAddExpenses {
+                            weekMenu
+                                .disabled(!viewModel.periodsLoaded)
+                        } else {
+                            Text("None").foregroundStyle(.secondary)
+                        }
                     }
+                    periodLoadingRow
                     TextField("Currency", text: $viewModel.currency)
                         .textInputAutocapitalization(.characters)
                 }
@@ -202,10 +212,15 @@ struct ReviewView: View {
             Button("\(error) Retry") { Task { await viewModel.loadPeriods() } }
         } else if !viewModel.periodsLoaded {
             ProgressView("Loading periods…")
-        } else if !viewModel.periodsCreated {
-            Text("No periods for this month yet. Create them in Budgets first.")
-                .font(.footnote)
-                .foregroundStyle(.orange)
+        } else if !viewModel.canAddExpenses {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Create this month's periods and set a budget for each one first.")
+                    .font(.footnote)
+                    .foregroundStyle(.orange)
+                Button("Set up periods and budgets") { showingBudgets = true }
+                    .font(.footnote)
+                    .buttonStyle(.borderless)
+            }
         }
     }
 
@@ -358,7 +373,7 @@ struct ReviewView: View {
                 }
             }
             .buttonStyle(.borderedProminent)
-            .disabled(!viewModel.periodsLoaded || !viewModel.periodsCreated || viewModel.isSaving)
+            .disabled(!viewModel.periodsLoaded || !viewModel.canAddExpenses || viewModel.isSaving)
         }
         .padding()
         .background(.bar)

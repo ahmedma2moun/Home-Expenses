@@ -1,12 +1,16 @@
 import { prisma, Prisma } from "@/lib/db/prisma";
+import { AppError } from "@/lib/api/envelope";
 import type { BudgetUpdateRequest } from "@/lib/api/schemas/budgets";
-
+import { countEndedPeriods } from "@/lib/services/periodCalendar";
+import { rollOverLeftovers } from "@/lib/services/periodRollover";
+import { getWeeklyActualSpend } from "@/lib/services/periodSpend";
 import {
   getMonthPeriodState,
   lockMonthPeriodState,
   assertPeriodInMonth,
   resizeMonthPeriods,
 } from "@/lib/services/monthPeriods";
+
 const ZERO = new Prisma.Decimal(0);
 /** A 5-week upsert/delete plus a protein upsert/delete outruns Prisma's 5s interactive default. */
 const WRITE_TRANSACTION_OPTIONS = { timeout: 15_000, maxWait: 5_000 };
@@ -18,7 +22,13 @@ export interface WeekBudgetDto {
    *  spend** (see `getWeeklyActualSpend`). Protein has its own separate budget/spend (`protein`
    *  below); a protein purchase counts there, not here, regardless of which week it fell in. */
   spentAmount: string;
-  /** `null` when no budget is set for this week — there's nothing to be "remaining" against. */
+  /** Leftover received from the previous period once it ended — see `rollOverLeftovers`. Kept apart
+   *  from `budgetAmount`, which stays the user's own target so editing it never bakes a rollover in. */
+  rolledOverIn: string;
+  /** Leftover this period handed to the next one when it ended. */
+  rolledOverOut: string;
+  /** `budgetAmount + rolledOverIn − spentAmount − rolledOverOut`. `null` when no budget is set for
+   *  this week — there's nothing to be "remaining" against. */
   remaining: string | null;
 }
 
@@ -45,57 +55,15 @@ export interface MonthBudgetDto {
 
 export interface BudgetSummary {
   periodCount: number;
-  /** False until periods are created for the month; expenses can't be added before then. */
+  /** False until the user creates periods for the month. Until then `periodCount`/`weeks` are only a
+   *  legacy display shape, not periods the user chose. */
   periodsCreated: boolean;
+  /** True once periods exist **and** every one has a budget — the condition for adding expenses to
+   *  the month (`lockReadyMonthPeriods`). */
+  readyForExpenses: boolean;
   weeks: WeekBudgetDto[];
   protein: ProteinBudgetDto;
   month: MonthBudgetDto;
-}
-
-interface WeekActualRow {
-  periodWeek: number;
-  // Not guaranteed to already be a `Prisma.Decimal` instance off the wire — normalized through
-  // `new Prisma.Decimal(...)` below rather than trusted as one (CLAUDE.md rule 1: a driver/adapter
-  // change that started returning a plain `number` here must not quietly ship float-rounded money).
-  total: Prisma.Decimal | string | number;
-}
-
-/**
- * Live query over `Order`/`OrderItem`, not a materialized summary — mirrors how `getMonthSummary`
- * already counts orders live (PROJECT_SPEC.md §12 only forbids scanning `OrderItem` at request
- * time). **Excludes protein spend**, same rule as `WeeklySummary` (`monthlySummary.ts`'s
- * `recomputeWeeklySummary`): protein has its own separate budget (`ProteinBudgetDto`), so a
- * protein purchase counts toward that and *not* toward the week it happened to fall in.
- *
- * The exclusion is applied per order — `SUM(COALESCE(actualPaid, total)) - (that order's protein
- * item total)` — then summed by week, rather than filtering `OrderItem` rows directly: `actualPaid`
- * is an order-level fact (tip, rounding, a register discount), so there's no principled per-item
- * price to sum in the first place. An order that's *entirely* protein still leaves a small residual
- * here equal to its tax/discount/tip — the same limitation `ProteinBudgetDto.spentAmount`'s own doc
- * comment already calls out for the reverse direction.
- *
- * Not filtered to the configured period count: the column carries no DB check constraint, so an out-of-range
- * row (there shouldn't be one — `periodWeekSchema` guards every write path) still counts toward the
- * month total rather than silently vanishing from it.
- */
-async function getWeeklyActualSpend(
-  userId: string,
-  periodMonth: Date,
-): Promise<Map<number, Prisma.Decimal>> {
-  const rows = await prisma.$queryRaw<WeekActualRow[]>`
-    SELECT o."periodWeek" AS "periodWeek",
-           SUM(COALESCE(o."actualPaid", o."total") - COALESCE(protein."proteinTotal", 0)) AS "total"
-    FROM "Order" o
-    LEFT JOIN (
-      SELECT oi."orderId" AS "orderId", SUM(oi."lineTotal") AS "proteinTotal"
-      FROM "OrderItem" oi
-      WHERE oi."isProtein" = true
-      GROUP BY oi."orderId"
-    ) protein ON protein."orderId" = o.id
-    WHERE o."userId" = ${userId} AND o."periodMonth" = ${periodMonth}
-    GROUP BY o."periodWeek"
-  `;
-  return new Map(rows.map((row) => [row.periodWeek, new Prisma.Decimal(row.total)]));
 }
 
 function remainingOf(
@@ -105,6 +73,35 @@ function remainingOf(
   return budgetAmount === null ? null : budgetAmount.sub(spentAmount).toFixed(2);
 }
 
+export interface BudgetSummaryOptions {
+  /** `ProteinMonthlySummary.totalAmount`, when the caller already has it (`getMonthSummary` reads
+   *  that row for its own `protein` field) — skips a second lookup of the same row. */
+  proteinSpentAmount?: Prisma.Decimal;
+  /** The user's calendar date, which decides which periods are over. Defaults to the UTC date. */
+  today?: Date;
+}
+
+/** Only configured periods contribute targets; all spending still counts toward the month. */
+function buildWeeks(
+  budgetByWeek: Map<number, Prisma.Decimal>,
+  weeklyActualSpend: Map<number, Prisma.Decimal>,
+  periodCount: number,
+  endedPeriods: number,
+): WeekBudgetDto[] {
+  const periods = Array.from({ length: periodCount }, (_, index) => ({
+    budgetAmount: budgetByWeek.get(index + 1) ?? null,
+    spentAmount: weeklyActualSpend.get(index + 1) ?? ZERO,
+  }));
+  return rollOverLeftovers(periods, endedPeriods).map((period, index) => ({
+    week: index + 1,
+    budgetAmount: period.budgetAmount?.toFixed(2) ?? null,
+    spentAmount: period.spentAmount.toFixed(2),
+    rolledOverIn: period.rolledOverIn.toFixed(2),
+    rolledOverOut: period.rolledOverOut.toFixed(2),
+    remaining: period.remaining?.toFixed(2) ?? null,
+  }));
+}
+
 /**
  * Reads the user's budget targets for one month plus what's actually been spent against them —
  * embedded into `GET /analytics/month/:month` (see `analytics.ts`) alongside the existing
@@ -112,16 +109,11 @@ function remainingOf(
  * same item-based figure shown in `MonthSummary.protein`) — protein items don't carry their own
  * `actualPaid`, so there's no principled way to apply an order-level override to just the protein
  * slice of an order.
- *
- * `proteinSpentAmount`, when the caller already has it (`getMonthSummary` fetches
- * `ProteinMonthlySummary` for its own `protein` field anyway), skips this function's own lookup of
- * the same row — pass it whenever available; `GET /budgets/:month` has no other reason to read
- * that table, so it's left to fetch it itself.
  */
 export async function getBudgetSummary(
   userId: string,
   periodMonth: Date,
-  proteinSpentAmount?: Prisma.Decimal,
+  { proteinSpentAmount, today = new Date() }: BudgetSummaryOptions = {},
 ): Promise<BudgetSummary> {
   const { periodCount, created: periodsCreated } = await getMonthPeriodState({
     userId,
@@ -138,23 +130,13 @@ export async function getBudgetSummary(
     getWeeklyActualSpend(userId, periodMonth),
   ]);
 
-  // Only configured periods contribute targets; all spending still counts toward the month.
   const budgetByWeek = new Map(
     weekBudgetRows
       .filter((row) => row.periodWeek >= 1 && row.periodWeek <= periodCount)
       .map((row) => [row.periodWeek, row.amount]),
   );
-  const weeks: WeekBudgetDto[] = Array.from({ length: periodCount }, (_, index) => {
-    const week = index + 1;
-    const budgetAmount = budgetByWeek.get(week) ?? null;
-    const spentAmount = weeklyActualSpend.get(week) ?? ZERO;
-    return {
-      week,
-      budgetAmount: budgetAmount?.toFixed(2) ?? null,
-      spentAmount: spentAmount.toFixed(2),
-      remaining: remainingOf(budgetAmount, spentAmount),
-    };
-  });
+  const endedPeriods = periodsCreated ? countEndedPeriods(periodMonth, periodCount, today) : 0;
+  const weeks = buildWeeks(budgetByWeek, weeklyActualSpend, periodCount, endedPeriods);
 
   const proteinBudgetAmount = proteinBudgetRow?.amount ?? null;
   const proteinSpent = proteinSpentAmount ?? proteinSpentRow?.totalAmount ?? ZERO;
@@ -174,7 +156,8 @@ export async function getBudgetSummary(
     remaining: remainingOf(monthBudgetAmount, monthSpentAmount),
   };
 
-  return { periodCount, periodsCreated, weeks, protein, month };
+  const readyForExpenses = periodsCreated && weeks.every((week) => week.budgetAmount !== null);
+  return { periodCount, periodsCreated, readyForExpenses, weeks, protein, month };
 }
 
 /**
@@ -222,9 +205,15 @@ export async function upsertBudgets(
     const { periodCount: currentCount, created } = await lockMonthPeriodState(tx, scope);
     const periodCount = input.periodCount ?? currentCount;
     for (const week of input.weeks ?? []) assertPeriodInMonth(week.week, periodCount);
-    // Saving period counts or period budgets for a month is what creates its periods.
-    const createsPeriods = !created && (input.periodCount !== undefined || input.weeks !== undefined);
-    if (createsPeriods || (input.periodCount !== undefined && periodCount !== currentCount)) {
+    // An explicit count is what creates a month's periods — never a default one.
+    if (!created && input.weeks !== undefined && input.periodCount === undefined) {
+      throw new AppError(
+        "VALIDATION_ERROR",
+        "Choose how many periods this month has before setting their budgets.",
+        400,
+      );
+    }
+    if (input.periodCount !== undefined && (!created || periodCount !== currentCount)) {
       await resizeMonthPeriods(tx, scope, periodCount);
     }
     for (const week of input.weeks ?? []) {
